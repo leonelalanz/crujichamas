@@ -78,7 +78,7 @@ button.row { border-width: 0 0 1px; min-height: 52px; }
 
 .badge { display: inline-block; width: fit-content; padding: 5px 12px; border-radius: 999px; font-size: .8rem; font-weight: 800; background: #eee; }
 .badge.ok, .badge.s-pagado, .badge.s-entregado { background: #dcf3e5; color: #11602f; }
-.badge.low, .badge.s-pendiente, .badge.s-verificando, .badge.s-preparando { background: #fff0bd; color: #6d4c00; }
+.badge.low, .badge.s-pendiente, .badge.s-verificando, .badge.s-preparando, .badge.s-fiado { background: #fff0bd; color: #6d4c00; }
 .badge.out, .badge.s-cancelado { background: #fde0e0; color: var(--red-dark); }
 .warn { background: #fff0bd; border-radius: 14px; padding: 10px 14px; font-weight: 700; }
 .note { background: var(--bg); border-radius: 14px; padding: 10px 14px; }

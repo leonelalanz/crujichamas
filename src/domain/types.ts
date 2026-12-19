@@ -64,7 +64,7 @@ export type Stage = 'draft' | 'open' | 'preparing' | 'delivered' | 'cancelled';
 export interface Order {
   id: string; number: number; createdAt: string; stage: Stage; lines: OrderLine[]; note: string;
   totalUsdCents: number; rate: number | null; totalBsCents: number | null;
-  payments: Payment[]; stockState: StockState; costUsd: number; paidAt?: string;
+  payments: Payment[]; /** Venta fiada: se entrega y se cobra después. */ fiado?: { name: string; phone?: string; at: string; by: string }; stockState: StockState; costUsd: number; paidAt?: string;
   history: { status: string; at: string; by: string; note?: string }[];
   by: string;
 }

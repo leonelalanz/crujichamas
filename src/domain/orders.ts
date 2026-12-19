@@ -61,9 +61,9 @@ export const hasPending = (o: Order) => o.payments.some(p => p.status === 'pendi
 /** Venta confirmada: pagada por completo, verificada y no cancelada. */
 export const isConfirmedSale = (o: Order) => o.stage !== 'cancelled' && o.stage !== 'draft' && remainingUsd(o) === 0 && !hasPending(o);
 
-export type OrderStatus = 'borrador' | 'pendiente' | 'verificando' | 'pagado' | 'preparando' | 'entregado' | 'cancelado';
+export type OrderStatus = 'borrador' | 'pendiente' | 'fiado' | 'verificando' | 'pagado' | 'preparando' | 'entregado' | 'cancelado';
 export const STATUS_LABEL: Record<OrderStatus, string> = {
-  borrador: 'Borrador', pendiente: 'Pendiente de pago', verificando: 'Pago móvil pendiente de verificación',
+  borrador: 'Borrador', pendiente: 'Pendiente de pago', fiado: 'Fiado (por cobrar)', verificando: 'Pago móvil pendiente de verificación',
   pagado: 'Pagado', preparando: 'En preparación', entregado: 'Entregado', cancelado: 'Cancelado',
 };
 export function orderStatus(o: Order): OrderStatus {
@@ -71,7 +71,7 @@ export function orderStatus(o: Order): OrderStatus {
   if (o.stage === 'draft') return 'borrador';
   if (o.stage === 'delivered') return 'entregado';
   if (o.stage === 'preparing') return 'preparando';
-  if (remainingUsd(o) > 0) return 'pendiente';
+  if (remainingUsd(o) > 0) return o.fiado ? 'fiado' : 'pendiente';
   return hasPending(o) ? 'verificando' : 'pagado';
 }
 
@@ -204,6 +204,18 @@ export function addPayment(db: DB, ctx: Ctx, orderId: string, p: PaymentInput): 
   log(o, ctx);
 }
 
+/** Fía lo que falta por cobrar: el producto sale del inventario ya y la venta cuenta cuando se pague. */
+export function fiar(db: DB, ctx: Ctx, orderId: string, name: string, phone = ''): void {
+  const o = getOrder(db, orderId);
+  if (o.fiado) return;
+  if (o.stage === 'cancelled' || o.stage === 'draft') fail('Este pedido no se puede fiar.');
+  if (remainingUsd(o) === 0) fail('Este pedido ya está cubierto.');
+  if (!name.trim()) fail('Escribe el nombre de quien queda debiendo.');
+  consume(db, ctx, o);
+  o.fiado = { name: name.trim(), phone: phone.trim(), at: ctx.now, by: ctx.by };
+  log(o, ctx, `Fiado a ${o.fiado.name}`);
+}
+
 export function reviewPayment(db: DB, ctx: Ctx, orderId: string, paymentId: string, status: Payment['status']): void {
   const user = db.users.find(u => u.name === ctx.by);
   if (!user || !(user.role === 'admin' || user.canVerify)) fail('No tienes permiso para verificar pagos.');
@@ -223,7 +235,7 @@ export function setStage(db: DB, ctx: Ctx, orderId: string, stage: 'preparing' |
   const o = getOrder(db, orderId);
   if (o.stage === stage) return;
   if (!(o.stage === 'open' && stage === 'preparing') && !(o.stage === 'preparing' && stage === 'delivered')) fail('Ese cambio de estado no está permitido.');
-  if (remainingUsd(o) > 0) fail('Primero registra el pago completo.');
+  if (remainingUsd(o) > 0 && !o.fiado) fail('Primero registra el pago completo.');
   consume(db, ctx, o);
   o.stage = stage;
   log(o, ctx);

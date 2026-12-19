@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { run, useDB, useUser } from '../store';
 import { Empty, Field, Modal, Tabs } from '../ui';
-import { cancelOrder, confirmDraft, deleteDraft, orderStatus, remainingUsd, reviewPayment, setStage, STATUS_LABEL } from '../domain/orders';
+import { cancelOrder, confirmDraft, deleteDraft, dueIn, orderStatus, remainingUsd, reviewPayment, setStage, STATUS_LABEL } from '../domain/orders';
 import { METHOD_LABEL } from '../domain/reports';
 import { bs, dateTime, money, usd } from '../domain/util';
 import type { Order } from '../domain/types';
@@ -26,18 +26,21 @@ function CancelModal({ order, onClose }: { order: Order; onClose: () => void }) 
 export default function Orders() {
   const db = useDB();
   const user = useUser()!;
-  const [tab, setTab] = useState<'activos' | 'verificar' | 'todos'>('activos');
+  const [tab, setTab] = useState<'activos' | 'verificar' | 'fiados' | 'todos'>('activos');
   const [paying, setPaying] = useState<string | null>(null);
   const [cancel, setCancel] = useState<Order | null>(null);
   const pending = (o: Order) => o.stage !== 'cancelled' && o.payments.some(p => p.status === 'pending');
+  const owes = (o: Order) => !!o.fiado && o.stage !== 'cancelled' && remainingUsd(o) > 0;
+  const debts = db.orders.filter(owes);
   const list = [...db.orders].reverse().filter(o =>
-    tab === 'todos' ? true : tab === 'verificar' ? pending(o) : o.stage !== 'cancelled' && (o.stage !== 'delivered' || pending(o) || remainingUsd(o) > 0));
+    tab === 'todos' ? true : tab === 'verificar' ? pending(o) : tab === 'fiados' ? owes(o) : o.stage !== 'cancelled' && (o.stage !== 'delivered' || pending(o) || remainingUsd(o) > 0));
   const canVerify = user.role === 'admin' || user.canVerify;
 
   return (
     <>
       <header className="page-head"><h1>Pedidos</h1></header>
-      <Tabs value={tab} onChange={setTab} options={[['activos', 'Activos'], ['verificar', `Por verificar (${db.orders.filter(pending).length})`], ['todos', 'Todos']]} />
+      <Tabs value={tab} onChange={setTab} options={[['activos', 'Activos'], ['verificar', `Por verificar (${db.orders.filter(pending).length})`], ['fiados', `Fiados (${debts.length})`], ['todos', 'Todos']]} />
+      {tab === 'fiados' && debts.length > 0 && <p className="note">Te deben <b>{usd(debts.reduce((s, o) => s + remainingUsd(o), 0))}</b></p>}
       {!list.length && <Empty icon="🧾" title="Nada pendiente por aquí" text="¡Buen trabajo!" />}
       <div className="grid cards">
         {list.map(o => {
@@ -47,6 +50,7 @@ export default function Orders() {
               <div className="row"><h2>#{o.number}</h2><span className={`badge s-${st}`}>{STATUS_LABEL[st]}</span></div>
               <small>{dateTime(o.createdAt)} · {o.by}</small>
               {o.lines.map(l => <p key={l.id}><b>{l.qty}× {l.name}</b><small>{[...l.extras.map(e => '+ ' + e.name), ...l.removed.map(x => 'sin ' + x.name)].join(' · ')}</small></p>)}
+              {o.fiado && <p className="note">📒 Fiado a <b>{o.fiado.name}</b>{o.fiado.phone && ` · ${o.fiado.phone}`}{remainingUsd(o) > 0 && ` · debe ${o.rate ? money(dueIn(o, 'BS'), 'BS') : usd(remainingUsd(o))}`}</p>}
               {o.note && <p className="note">📝 {o.note}</p>}
               <div className="row total"><span>Total</span><b>{usd(o.totalUsdCents)}{o.totalBsCents !== null && <small>{bs(o.totalBsCents)}</small>}</b></div>
               {o.payments.map(p => (
@@ -64,7 +68,7 @@ export default function Orders() {
                   <button className="btn primary" onClick={() => { if (run((d, c) => confirmDraft(d, c, o.id))) setPaying(o.id); }}>Confirmar y cobrar</button>
                   <button className="btn ghost" onClick={() => confirm('¿Borrar este borrador?') && run(d => deleteDraft(d, o.id))}>Borrar</button></>}
                 {o.stage !== 'draft' && o.stage !== 'cancelled' && remainingUsd(o) > 0 && <button className="btn primary" onClick={() => setPaying(o.id)}>Cobrar</button>}
-                {o.stage === 'open' && remainingUsd(o) === 0 && <button className="btn yellow" onClick={() => (st !== 'verificando' || confirm('El pago móvil todavía no está verificado. ¿Preparar de todos modos?')) && run((d, c) => setStage(d, c, o.id, 'preparing'), '¡A preparar! 👩‍🍳')}>Preparar</button>}
+                {o.stage === 'open' && (remainingUsd(o) === 0 || o.fiado) && <button className="btn yellow" onClick={() => (st !== 'verificando' || confirm('El pago móvil todavía no está verificado. ¿Preparar de todos modos?')) && run((d, c) => setStage(d, c, o.id, 'preparing'), '¡A preparar! 👩‍🍳')}>Preparar</button>}
                 {o.stage === 'preparing' && <button className="btn green" onClick={() => run((d, c) => setStage(d, c, o.id, 'delivered'), '¡Entregado! 🎉')}>Entregado</button>}
                 {o.stage !== 'draft' && o.stage !== 'cancelled' && <button className="btn ghost" onClick={() => setCancel(o)}>Cancelar</button>}
               </div>

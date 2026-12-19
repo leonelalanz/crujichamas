@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seed as baseSeed, emptyFrom, applyFlyerPrices } from './seed';
-import { addPayment, cancelOrder, cashSummary, createOrder, openCash, closeCash, reviewPayment, setStage, orderStatus, remainingUsd, buildLine, type CartLine } from './orders';
+import { addPayment, cancelOrder, cashSummary, createOrder, openCash, closeCash, reviewPayment, setStage, orderStatus, remainingUsd, buildLine, fiar, isConfirmedSale, type CartLine } from './orders';
 import { addPurchase, availableQty, getItem, produce } from './inventory';
 import { report, presetRange, toCsv } from './reports';
 import { parseNum, usdToBs } from './util';
@@ -180,5 +180,22 @@ describe('precios fijos en Bs', () => {
     db.products = db.products.filter(p => p.id !== 'rumbero');
     applyFlyerPrices(db);
     expect(db.products.some(p => p.id === 'rumbero')).toBe(false);
+  });
+});
+
+describe('fiado', () => {
+  it('entrega sin pago, descuenta una sola vez y cuenta como venta al cobrar', () => {
+    const db = seed();
+    const before = stock(db, 'chicharron');
+    createOrder(db, ctx, 'o1', cart(), '');
+    expect(() => fiar(db, ctx, 'o1', ' ')).toThrow(/nombre/);
+    fiar(db, ctx, 'o1', 'Ana');
+    expect(orderStatus(order(db))).toBe('fiado');
+    expect(isConfirmedSale(order(db))).toBe(false);
+    setStage(db, ctx, 'o1', 'preparing');
+    setStage(db, ctx, 'o1', 'delivered');
+    addPayment(db, ctx, 'o1', { id: 'p1', method: 'punto', currency: 'BS', reference: '9' });
+    expect(isConfirmedSale(order(db))).toBe(true);
+    expect(stock(db, 'chicharron')).toBe(before - 45);
   });
 });

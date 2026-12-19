@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { run, useDB } from '../store';
 import { Field, Modal, NumInput, Tabs } from '../ui';
-import { addPayment, orderStatus, quotePayment, remainingUsd, STATUS_LABEL, type PaymentInput } from '../domain/orders';
+import { addPayment, fiar, orderStatus, quotePayment, remainingUsd, STATUS_LABEL, type PaymentInput } from '../domain/orders';
 import { bs, money, parseNum, toCents, uid, usd, usdToBs } from '../domain/util';
 import type { Currency, PayMethod } from '../domain/types';
 
 export function PayModal({ orderId, onClose }: { orderId: string; onClose: () => void }) {
   const db = useDB();
   const o = db.orders.find(x => x.id === orderId);
-  const [method, setMethod] = useState<PayMethod>('pago_movil');
+  const [method, setMethod] = useState<PayMethod | 'fiar'>('pago_movil');
+  const [debtor, setDebtor] = useState('');
   const [currency, setCurrency] = useState<Currency>(db.settings.defaultCurrency);
   const [changeCur, setChangeCur] = useState<Currency>('BS');
   const [split, setSplit] = useState(false);
@@ -31,18 +32,23 @@ export function PayModal({ orderId, onClose }: { orderId: string; onClose: () =>
     </Modal>
   );
 
+  const fiando = method === 'fiar';
   const input: PaymentInput = {
-    id: payId, method, currency: cur, reference, phone, note,
+    id: payId, method: fiando ? 'punto' : method, currency: cur, reference, phone, note,
     amountCents: split && part ? toCents(parseNum(part) || 0) : undefined,
     tenderedCents: method === 'efectivo' ? toCents(parseNum(tendered) || 0) : undefined,
     changeCurrency: o.rate ? changeCur : cur,
   };
   const blocked = cur === 'BS' && !o.rate;
-  const q = blocked ? null : quotePayment(o, input);
+  const q = blocked || fiando ? null : quotePayment(o, input);
   const target = q ? (split && part ? input.amountCents! : q.due) : 0;
   const lacking = method === 'efectivo' && q ? Math.max(0, target - input.tenderedCents!) : 0;
 
   const pay = () => {
+    if (method === 'fiar') {
+      if (run((d, ctx) => fiar(d, ctx, o.id, debtor, phone), 'Anotado como fiado')) onClose();
+      return;
+    }
     if (run((d, ctx) => addPayment(d, ctx, o.id, input), method === 'pago_movil' ? 'Registrado: pendiente de verificación' : '¡Pago registrado!')) {
       setPayId(uid()); setPart(''); setTendered(''); setReference(''); setPhone(''); setNote(''); setSplit(false);
     }
@@ -51,11 +57,12 @@ export function PayModal({ orderId, onClose }: { orderId: string; onClose: () =>
   return (
     <Modal title={`Cobrar pedido #${o.number}`} onClose={onClose}>
       <div className="row total"><span>Falta por cobrar</span><b>{usd(rest)}{o.rate && <small>{bs(rest === o.totalUsdCents ? o.totalBsCents! : usdToBs(rest, o.rate))} · tasa {o.rate}</small>}</b></div>
-      <Tabs value={method} onChange={setMethod} options={[['pago_movil', '📱 Pago móvil'], ['efectivo', '💵 Efectivo'], ['punto', '💳 Punto']]} />
-      {!o.rate && <p className="warn">⚠️ Este pedido no tiene tasa: solo se puede cobrar en efectivo en dólares.</p>}
+      <Tabs value={method} onChange={setMethod} options={[['pago_movil', '📱 Pago móvil'], ['efectivo', '💵 Efectivo'], ['punto', '💳 Punto'], ...(o.fiado ? [] : [['fiar', '📒 Fiar'] as ['fiar', string]])]} />
+      {o.fiado && <p className="note">📒 Fiado a <b>{o.fiado.name}</b></p>}
+      {!o.rate && !fiando && <p className="warn">⚠️ Este pedido no tiene tasa: solo se puede cobrar en efectivo en dólares.</p>}
 
-      <label className="check"><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} /> Pago mixto: cobrar solo una parte con este método</label>
-      {split && <Field label={`Monto de esta parte (${cur === 'USD' ? '$' : 'Bs'})`}><NumInput value={part} onChange={setPart} /></Field>}
+      {!fiando && <label className="check"><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} /> Pago mixto: cobrar solo una parte con este método</label>}
+      {split && !fiando && <Field label={`Monto de esta parte (${cur === 'USD' ? '$' : 'Bs'})`}><NumInput value={part} onChange={setPart} /></Field>}
 
       {method === 'efectivo' && <>
         {o.rate && <Tabs value={cur} onChange={setCurrency} options={[['BS', 'Bolívares'], ['USD', 'Dólares']]} />}
@@ -80,9 +87,12 @@ export function PayModal({ orderId, onClose }: { orderId: string; onClose: () =>
         <Field label="Número de ticket o comprobante"><input value={reference} onChange={e => setReference(e.target.value)} /></Field>
       </>}
 
-      <Field label="Observación (opcional)"><input value={note} onChange={e => setNote(e.target.value)} /></Field>
-      <button className="btn primary big block" disabled={blocked || lacking > 0 || (split && !part)} onClick={pay}>
-        {method === 'punto' ? 'El punto aprobó: registrar' : method === 'pago_movil' ? 'Registrar pago móvil' : 'Cobrar'}
+      {fiando ? <>
+        <Field label="¿A quién se le fía?"><input value={debtor} onChange={e => setDebtor(e.target.value)} /></Field>
+        <Field label="Teléfono (opcional)"><input inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} /></Field>
+      </> : <Field label="Observación (opcional)"><input value={note} onChange={e => setNote(e.target.value)} /></Field>}
+      <button className="btn primary big block" disabled={fiando ? !debtor.trim() : blocked || lacking > 0 || (split && !part)} onClick={pay}>
+        {fiando ? 'Anotar como fiado' : method === 'punto' ? 'El punto aprobó: registrar' : method === 'pago_movil' ? 'Registrar pago móvil' : 'Cobrar'}
       </button>
       <button className="btn ghost block" onClick={onClose}>Cobrar después</button>
     </Modal>

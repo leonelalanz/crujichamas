@@ -12,7 +12,7 @@ import { CartList, cartRows, emojiFor, filterProducts, MenuFilters, ProductModal
 function ClientPay({ cart, total, totalBs, onDone, onClose }: { cart: CartLine[]; total: number; totalBs: number | null; onDone: (r: { n: number; mobile: boolean }) => void; onClose: () => void }) {
   const db = useDB();
   const s = db.settings;
-  const [method, setMethod] = useState<'movil' | 'puesto'>(s.rate ? 'movil' : 'puesto');
+  const [method, setMethod] = useState<'movil' | 'punto' | 'efectivo'>(s.rate ? 'movil' : 'efectivo');
   const [reference, setReference] = useState('');
   const [phone, setPhone] = useState('');
   const [ids] = useState(() => ({ order: uid(), payment: uid() }));
@@ -20,7 +20,7 @@ function ClientPay({ cart, total, totalBs, onDone, onClose }: { cart: CartLine[]
   const send = () => {
     // Pedido y pago se guardan juntos: si algo falla, no queda nada a medias.
     const ok = run((d, ctx) => {
-      createOrder(d, ctx, ids.order, cart, 'Pedido desde la carta');
+      createOrder(d, ctx, ids.order, cart, `Pedido desde la carta${mobile ? '' : method === 'punto' ? ' · paga con punto' : ' · paga en efectivo'}`);
       if (mobile) addPayment(d, ctx, ids.order, { id: ids.payment, method: 'pago_movil', currency: 'BS', reference, phone });
     });
     if (ok) onDone({ n: snapshot().orders.find(o => o.id === ids.order)!.number, mobile });
@@ -28,7 +28,7 @@ function ClientPay({ cart, total, totalBs, onDone, onClose }: { cart: CartLine[]
   return (
     <Modal title="Paga tu pedido" onClose={onClose}>
       <div className="row total"><span>Total</span><b>{totalBs !== null ? bs(totalBs) : usd(total)}</b></div>
-      {s.rate && <Tabs value={method} onChange={setMethod} options={[['movil', '📱 Pago móvil'], ['puesto', '💵 Efectivo o punto']]} />}
+      <Tabs value={method} onChange={setMethod} options={[...(s.rate ? [['movil', '📱 Pago móvil'] as ['movil', string]] : []), ['punto', '💳 Punto'], ['efectivo', '💵 Efectivo']]} />
       {mobile ? <>
         <div className="pm">
           {s.pmQr ? <img src={s.pmQr} alt="QR de pago móvil" /> : <div className="qr-missing">Pide el QR en el puesto</div>}
@@ -36,7 +36,7 @@ function ClientPay({ cart, total, totalBs, onDone, onClose }: { cart: CartLine[]
         </div>
         <Field label="Últimos 4 dígitos de la referencia"><input inputMode="numeric" maxLength={4} value={reference} onChange={e => setReference(e.target.value.replace(/\D/g, ''))} /></Field>
         <Field label="Teléfono desde el que pagaste (opcional)"><input inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} /></Field>
-      </> : <p className="note">Envía tu pedido y paga en el puesto con efectivo o punto de venta.</p>}
+      </> : <p className="note">Envía tu pedido y paga en el puesto {method === 'punto' ? 'por el punto de venta' : 'en efectivo'}.</p>}
       <button className="btn primary big block" disabled={mobile && reference.length !== 4} onClick={send}>{mobile ? 'Ya pagué: enviar pedido' : 'Enviar y pagar en el puesto'}</button>
     </Modal>
   );
