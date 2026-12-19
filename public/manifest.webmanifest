@@ -1,0 +1,10 @@
+{
+  "name": "Las Crujichamas",
+  "short_name": "Crujichamas",
+  "lang": "es-VE",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fff9f1",
+  "theme_color": "#2a1a17",
+  "icons": [{ "src": "./img/logo.png", "sizes": "1254x1254", "type": "image/png" }]
+}
