@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { Minus, Plus, Search, Trash2 } from 'lucide-react';
 import { run, snapshot, useDB } from '../store';
 import { Empty, Field, Modal, Pic, Tabs, toast } from '../ui';
-import { buildLine, createOrder, linesTotal, maxSellable, type CartLine } from '../domain/orders';
+import { buildLine, createOrder, linesTotal, linesTotalBs, maxSellable, productPrice, type CartLine } from '../domain/orders';
 import { getItem } from '../domain/inventory';
-import { bs, uid, usd, usdToBs } from '../domain/util';
+import { bs, clientPrice, uid, usd, usdToBs } from '../domain/util';
 import type { DB, OrderLine, Product } from '../domain/types';
 import { PayModal } from './Pay';
 
@@ -23,25 +23,30 @@ export function MenuFilters({ cat, setCat, q, setQ }: { cat: string; setCat: (v:
 export const filterProducts = (list: Product[], cat: string, q: string) =>
   list.filter(p => p.status !== 'hidden' && (!cat || p.category === cat) && p.name.toLowerCase().includes(q.trim().toLowerCase()));
 
-export function ProductModal({ product, initial, onSave, onClose, price = usd }: { price?: (usdCents: number) => string; product: Product; initial?: CartLine; onSave: (l: CartLine) => void; onClose: () => void }) {
+export function ProductModal({ product, initial, onSave, onClose, client }: { client?: boolean; product: Product; initial?: CartLine; onSave: (l: CartLine) => void; onClose: () => void }) {
   const db = useDB();
   const [n, setN] = useState(initial?.qty ?? 1);
   const [extraIds, setExtras] = useState(initial?.extraIds ?? []);
   const [removedIds, setRemoved] = useState(initial?.removedIds ?? []);
   const toggle = (list: string[], id: string) => list.includes(id) ? list.filter(x => x !== id) : [...list, id];
   const extras = db.extras.filter(e => e.active && product.extraIds.includes(e.id));
-  const unit = product.priceUsdCents + extras.filter(e => extraIds.includes(e.id)).reduce((s, e) => s + e.priceUsdCents, 0);
+  const rate = db.settings.rate;
+  const chosen = extras.filter(e => extraIds.includes(e.id));
+  const base = productPrice(product, rate);
+  const extraPrice = (cents: number) => client ? clientPrice(cents, rate) : usd(cents);
+  const unitUsd = base.usdCents + chosen.reduce((s, e) => s + e.priceUsdCents, 0);
+  const unitBs = base.bsCents === null ? null : base.bsCents + chosen.reduce((s, e) => s + usdToBs(e.priceUsdCents, rate ?? 0), 0);
   const removable = product.components.filter(c => c.removable);
   return (
     <Modal title={product.name} onClose={onClose}>
       <p>{product.description}</p>
-      {extras.length > 0 && <><h3>¿Le ponemos algo extra?</h3><div className="chips">{extras.map(e => <button key={e.id} className={extraIds.includes(e.id) ? 'on' : ''} onClick={() => setExtras(toggle(extraIds, e.id))}>{e.name} +{price(e.priceUsdCents)}</button>)}</div></>}
+      {extras.length > 0 && <><h3>¿Le ponemos algo extra?</h3><div className="chips">{extras.map(e => <button key={e.id} className={extraIds.includes(e.id) ? 'on' : ''} onClick={() => setExtras(toggle(extraIds, e.id))}>{e.name} +{extraPrice(e.priceUsdCents)}</button>)}</div></>}
       {removable.length > 0 && <><h3>¿Le quitamos algo? (toca para quitar)</h3><div className="chips">{removable.map(c => <button key={c.itemId} className={removedIds.includes(c.itemId) ? 'removed' : ''} onClick={() => setRemoved(toggle(removedIds, c.itemId))}>{removedIds.includes(c.itemId) ? 'Sin ' : ''}{getItem(db, c.itemId).name}</button>)}</div></>}
       <div className="stepper big">
         <button onClick={() => setN(Math.max(1, n - 1))} aria-label="Menos"><Minus /></button><b>{n}</b><button onClick={() => setN(n + 1)} aria-label="Más"><Plus /></button>
       </div>
       <button className="btn primary big block" onClick={() => onSave({ key: initial?.key ?? uid(), productId: product.id, qty: n, extraIds, removedIds })}>
-        {initial ? 'Guardar cambios' : 'Agregar'} · {price(unit * n)}
+        {initial ? 'Guardar cambios' : 'Agregar'} · {client && unitBs !== null ? bs(unitBs * n) : usd(unitUsd * n)}
       </button>
     </Modal>
   );
@@ -51,10 +56,11 @@ export function cartRows(db: DB, cart: CartLine[]) {
   const rows: { c: CartLine; line?: OrderLine; error?: string }[] = cart.map(c => {
     try { return { c, line: buildLine(db, c) }; } catch (e) { return { c, error: (e as Error).message }; }
   });
-  return { rows, total: linesTotal(rows.flatMap(r => r.line ? [r.line] : [])), invalid: rows.some(r => r.error) };
+  const lines = rows.flatMap(r => r.line ? [r.line] : []);
+  return { rows, total: linesTotal(lines), totalBs: linesTotalBs(lines, db.settings.rate), invalid: rows.some(r => r.error) };
 }
 
-export function CartList({ cart, onChange, onEdit, price = usd }: { price?: (usdCents: number) => string; cart: CartLine[]; onChange: (c: CartLine[]) => void; onEdit: (p: Product, l: CartLine) => void }) {
+export function CartList({ cart, onChange, onEdit, client }: { client?: boolean; cart: CartLine[]; onChange: (c: CartLine[]) => void; onEdit: (p: Product, l: CartLine) => void }) {
   const db = useDB();
   const setQty = (key: string, n: number) => onChange(cart.map(x => x.key === key ? { ...x, qty: n } : x));
   return (
@@ -71,7 +77,7 @@ export function CartList({ cart, onChange, onEdit, price = usd }: { price?: (usd
             <button aria-label="Más" onClick={() => setQty(c.key, c.qty + 1)}><Plus size={18} /></button>
             <button aria-label="Eliminar" onClick={() => onChange(cart.filter(x => x.key !== c.key))}><Trash2 size={18} /></button>
           </div>
-          <b className="price">{line && price(line.unitPriceCents * line.qty)}</b>
+          <b className="price">{line && (client && db.settings.rate ? bs(linesTotalBs([line], db.settings.rate)!) : usd(line.unitPriceCents * line.qty))}</b>
         </div>
       ))}
     </>
@@ -89,7 +95,7 @@ export default function Sell() {
   const [orderId, setOrderId] = useState(uid);
   const [paying, setPaying] = useState<string | null>(null);
 
-  const { total, invalid } = cartRows(db, cart);
+  const { total, totalBs, invalid } = cartRows(db, cart);
   const rate = db.settings.rate;
   const products = filterProducts(db.products, cat, q);
 
@@ -116,7 +122,7 @@ export default function Sell() {
                   <Pic src={p.image} name={p.name} emoji={emojiFor(p.category)} />
                   {out && <span className="sold">Agotado</span>}
                   <div><h3>{p.name}</h3><p>{p.description}</p>
-                    <footer><span><b>{usd(p.priceUsdCents)}</b>{rate && <small>{bs(usdToBs(p.priceUsdCents, rate))}</small>}</span><span className="add"><Plus /></span></footer></div>
+                    <footer><span><b>{usd(productPrice(p, rate).usdCents)}</b>{rate && <small>{bs(productPrice(p, rate).bsCents!)}</small>}</span><span className="add"><Plus /></span></footer></div>
                 </button>
               );
             })}
@@ -129,7 +135,7 @@ export default function Sell() {
         <CartList cart={cart} onChange={setCart} onEdit={(product, line) => setEditing({ product, line })} />
         <Field label="Nota del pedido"><input value={note} onChange={e => setNote(e.target.value)} placeholder="Ej: para llevar, poco picante" /></Field>
         <div className="row"><span>Subtotal</span><b>{usd(total)}</b></div>
-        <div className="row total"><span>Total</span><b>{usd(total)}{rate && <small>{bs(usdToBs(total, rate))}</small>}</b></div>
+        <div className="row total"><span>Total</span><b>{usd(total)}{totalBs !== null && <small>{bs(totalBs)}</small>}</b></div>
         <button className="btn primary big block" disabled={!cart.length || invalid} onClick={() => submit(false)}>Continuar al pago</button>
         <button className="btn ghost block" disabled={!cart.length} onClick={() => submit(true)}>Guardar borrador</button>
       </aside>

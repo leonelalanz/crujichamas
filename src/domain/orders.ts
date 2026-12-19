@@ -15,15 +15,33 @@ export function buildLine(db: DB, c: CartLine): OrderLine {
   const add = (itemId: string, q: number) => comps.set(itemId, round3((comps.get(itemId) ?? 0) + q));
   product.components.filter(x => !removed.includes(x)).forEach(x => add(x.itemId, x.qty));
   extras.forEach(e => e.components.forEach(x => add(x.itemId, x.qty)));
+  const fixedBs = product.priceBsCents;
+  const rate = db.settings.rate;
+  if (fixedBs && !rate) fail(`Falta la tasa del día para vender "${product.name}".`);
+  const extrasUsd = extras.reduce((s, e) => s + e.priceUsdCents, 0);
   return {
     id: c.key, productId: product.id, name: product.name, category: product.category, qty: c.qty,
-    unitPriceCents: product.priceUsdCents + extras.reduce((s, e) => s + e.priceUsdCents, 0),
+    unitPriceCents: productPrice(product, rate).usdCents + extrasUsd,
+    ...(fixedBs && { unitPriceBsCents: fixedBs + extras.reduce((s, e) => s + usdToBs(e.priceUsdCents, rate!), 0) }),
     extras: extras.map(e => ({ id: e.id, name: e.name, priceUsdCents: e.priceUsdCents })),
     removed: removed.map(x => ({ itemId: x.itemId, name: getItem(db, x.itemId).name })),
     components: [...comps].map(([itemId, qty]) => ({ itemId, qty })),
   };
 }
 export const linesTotal = (lines: OrderLine[]) => lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
+
+/** Precio del producto en ambas monedas. Con precio fijo en Bs, el de $ sale de la tasa. */
+export function productPrice(p: Pick<Product, 'priceUsdCents' | 'priceBsCents'>, rate: number | null) {
+  const usdCents = p.priceBsCents && rate ? bsToUsd(p.priceBsCents, rate) : p.priceUsdCents;
+  return { usdCents, bsCents: p.priceBsCents ?? (rate ? usdToBs(p.priceUsdCents, rate) : null) };
+}
+
+/** Total en Bs: las líneas con precio fijo se suman tal cual. */
+export function linesTotalBs(lines: OrderLine[], rate: number | null): number | null {
+  if (!rate) return null;
+  if (!lines.some(l => l.unitPriceBsCents)) return usdToBs(linesTotal(lines), rate);
+  return lines.reduce((s, l) => s + (l.unitPriceBsCents ?? usdToBs(l.unitPriceCents, rate)) * l.qty, 0);
+}
 
 export function productCost(db: DB, p: Pick<Product, 'components' | 'priceUsdCents'>) {
   const cost = p.components.reduce((s, c) => s + c.qty * getItem(db, c.itemId).avgCost, 0);
@@ -98,7 +116,7 @@ export function createOrder(db: DB, ctx: Ctx, id: string, cart: CartLine[], note
   const o: Order = {
     id, number: db.orders.reduce((m, x) => Math.max(m, x.number), 0) + 1, createdAt: ctx.now,
     stage: draft ? 'draft' : 'open', lines, note, totalUsdCents: total, rate,
-    totalBsCents: rate ? usdToBs(total, rate) : null, payments: [], stockState: 'none', costUsd: 0, history: [], by: ctx.by,
+    totalBsCents: linesTotalBs(lines, rate), payments: [], stockState: 'none', costUsd: 0, history: [], by: ctx.by,
   };
   if (!draft) reserve(db, o);
   log(o, ctx);
@@ -109,7 +127,10 @@ export function confirmDraft(db: DB, ctx: Ctx, id: string): void {
   const o = getOrder(db, id);
   if (o.stage !== 'draft') return;
   const rate = db.settings.rate;
-  o.rate = rate; o.totalBsCents = rate ? usdToBs(o.totalUsdCents, rate) : null;
+  // Con precio fijo en Bs, el equivalente en $ se recalcula con la tasa de hoy.
+  if (rate) for (const l of o.lines) if (l.unitPriceBsCents) l.unitPriceCents = bsToUsd(l.unitPriceBsCents, rate);
+  o.totalUsdCents = linesTotal(o.lines);
+  o.rate = rate; o.totalBsCents = linesTotalBs(o.lines, rate);
   reserve(db, o);
   o.stage = 'open';
   log(o, ctx);

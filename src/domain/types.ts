@@ -32,12 +32,14 @@ export interface Production { id: string; recipeId: string; batches: number; out
 
 export interface Component { itemId: string; qty: number; removable: boolean }
 export type ProductStatus = 'available' | 'soldout' | 'hidden';
-export interface Product { id: string; name: string; category: string; description: string; image?: string; priceUsdCents: number; status: ProductStatus; components: Component[]; extraIds: string[] }
+export interface Product { id: string; name: string; category: string; description: string; image?: string; priceUsdCents: number; /** Precio fijo en Bs; si existe, manda sobre el precio en $. */ priceBsCents?: number; status: ProductStatus; components: Component[]; extraIds: string[] }
 export interface Extra { id: string; name: string; priceUsdCents: number; components: { itemId: string; qty: number }[]; active: boolean }
 
 export interface OrderLine {
   id: string; productId: string; name: string; category: string; qty: number;
   unitPriceCents: number;
+  /** Solo en productos con precio fijo en Bs. */
+  unitPriceBsCents?: number;
   extras: { id: string; name: string; priceUsdCents: number }[];
   removed: { itemId: string; name: string }[];
   /** Consumo por unidad, congelado al momento de la venta. */
@@ -91,4 +93,6 @@ export interface DB {
   purchases: Purchase[]; expenses: Expense[]; recipes: Recipe[]; productions: Production[];
   products: Product[]; extras: Extra[]; orders: Order[]; sessions: CashSession[];
   appliedOps: string[];
+  /** Ya se cargaron los precios del volante. */
+  flyerPrices?: boolean;
 }

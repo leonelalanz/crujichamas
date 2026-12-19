@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { seed, emptyFrom } from './seed';
+import { seed as baseSeed, emptyFrom, applyFlyerPrices } from './seed';
 import { addPayment, cancelOrder, cashSummary, createOrder, openCash, closeCash, reviewPayment, setStage, orderStatus, remainingUsd, buildLine, type CartLine } from './orders';
 import { addPurchase, availableQty, getItem, produce } from './inventory';
 import { report, presetRange, toCsv } from './reports';
 import { parseNum, usdToBs } from './util';
 import type { DB } from './types';
 
+/** Las reglas generales se prueban con precios en $. */
+const seed = () => { const db = baseSeed(); db.products.forEach(p => delete p.priceBsCents); return db; };
 const ctx = { by: 'Administradora', now: new Date().toISOString() };
 const cart = (productId = 'criollo', qty = 1, extraIds: string[] = [], removedIds: string[] = []): CartLine[] => [{ key: 'l1', productId, qty, extraIds, removedIds }];
 const stock = (db: DB, id: string) => getItem(db, id).stock;
@@ -150,5 +152,33 @@ describe('reportes', () => {
     expect(db.items).toHaveLength(0);
     expect(db.users).toHaveLength(3);
     expect(db.settings.rate).toBeNull();
+  });
+});
+
+describe('precios fijos en Bs', () => {
+  it('cobra el monto exacto del volante aunque la tasa no sea redonda', () => {
+    const db = baseSeed();
+    db.settings.rate = 487.35;
+    createOrder(db, ctx, 'o1', cart('ajo', 3), '');
+    expect(order(db).totalBsCents).toBe(600000);
+    addPayment(db, ctx, 'o1', { id: 'p1', method: 'pago_movil', currency: 'BS', reference: '1234' });
+    expect(order(db).payments[0].amountCents).toBe(600000);
+    expect(remainingUsd(order(db))).toBe(0);
+  });
+  it('sin tasa no vende productos con precio en Bs', () => {
+    const db = baseSeed();
+    db.settings.rate = null;
+    expect(() => createOrder(db, ctx, 'o1', cart(), '')).toThrow(/tasa/);
+  });
+  it('actualiza datos ya guardados una sola vez y no revive lo eliminado', () => {
+    const db = seed();
+    delete db.flyerPrices;
+    db.products = db.products.filter(p => p.id !== 'rumbero');
+    applyFlyerPrices(db);
+    expect(db.products.find(p => p.id === 'rumbero')?.priceBsCents).toBe(400000);
+    expect(db.products.find(p => p.id === 'criollo')?.priceBsCents).toBe(250000);
+    db.products = db.products.filter(p => p.id !== 'rumbero');
+    applyFlyerPrices(db);
+    expect(db.products.some(p => p.id === 'rumbero')).toBe(false);
   });
 });

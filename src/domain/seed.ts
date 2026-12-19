@@ -99,6 +99,26 @@ export function seed(now = new Date().toISOString()): DB {
       [c('nachos', 75), c('pico', 40), c('tocineta', 15), c('queso', 20), c('servilleta', 1, false), c('tenedor', 1, false)]),
     prod('refresco', 'Refresco de lata', 'Bebidas', 'Bien frío.', 100, '', [c('refresco', 1, false)], []),
   ];
+  applyFlyerPrices(db);
+  return db;
+}
+
+/** Precios del volante, en Bs. Se aplica una sola vez, también a datos ya guardados. */
+export function applyFlyerPrices(db: DB): DB {
+  if (db.flyerPrices) return db;
+  db.flyerPrices = true;
+  const set = (id: string, bs: number) => { const p = db.products.find(x => x.id === id); if (p) p.priceBsCents = bs * 100; return p; };
+  set('ajo', 2000); set('picantico', 3000);
+  const criollo = set('criollo', 2500);
+  const has = (id: string) => db.items.some(i => i.id === id);
+  if (criollo && !set('rumbero', 4000) && ['chicharron', 'nachos', 'pico', 'tocineta', 'limon'].every(has)) {
+    const c = (itemId: string, qty: number, removable = true) => ({ itemId, qty, removable });
+    db.products.splice(db.products.indexOf(criollo) + 3, 0, {
+      id: 'rumbero', name: 'Crujivaso rumbero', category: criollo.category, description: 'Chicharrón, nachos, pico de gallo y tocineta.',
+      priceUsdCents: 800, priceBsCents: 400000, image: './img/rumbero.jpg', status: 'available', extraIds: [...criollo.extraIds],
+      components: [c('chicharron', 45), c('nachos', 30), c('pico', 40), c('tocineta', 15), c('limon', 0.25), ...criollo.components.filter(x => !x.removable)],
+    });
+  }
   return db;
 }
 

@@ -3,13 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { run, snapshot, useDB, useUser } from '../store';
 import { Empty, Field, Modal, Pic, Tabs } from '../ui';
-import { addPayment, createOrder, maxSellable, type CartLine } from '../domain/orders';
-import { bs, clientPrice, uid, usdToBs } from '../domain/util';
+import { addPayment, createOrder, maxSellable, productPrice, type CartLine } from '../domain/orders';
+import { bs, uid, usd } from '../domain/util';
 import type { Product } from '../domain/types';
 import { CartList, cartRows, emojiFor, filterProducts, MenuFilters, ProductModal } from './Sell';
 
 /** Pago desde la carta. El cliente solo puede reportar un pago móvil; efectivo y punto los registra la encargada. */
-function ClientPay({ cart, total, onDone, onClose }: { cart: CartLine[]; total: number; onDone: (r: { n: number; mobile: boolean }) => void; onClose: () => void }) {
+function ClientPay({ cart, total, totalBs, onDone, onClose }: { cart: CartLine[]; total: number; totalBs: number | null; onDone: (r: { n: number; mobile: boolean }) => void; onClose: () => void }) {
   const db = useDB();
   const s = db.settings;
   const [method, setMethod] = useState<'movil' | 'puesto'>(s.rate ? 'movil' : 'puesto');
@@ -27,12 +27,12 @@ function ClientPay({ cart, total, onDone, onClose }: { cart: CartLine[]; total: 
   };
   return (
     <Modal title="Paga tu pedido" onClose={onClose}>
-      <div className="row total"><span>Total</span><b>{clientPrice(total, s.rate)}</b></div>
+      <div className="row total"><span>Total</span><b>{totalBs !== null ? bs(totalBs) : usd(total)}</b></div>
       {s.rate && <Tabs value={method} onChange={setMethod} options={[['movil', '📱 Pago móvil'], ['puesto', '💵 Efectivo o punto']]} />}
       {mobile ? <>
         <div className="pm">
           {s.pmQr ? <img src={s.pmQr} alt="QR de pago móvil" /> : <div className="qr-missing">Pide el QR en el puesto</div>}
-          <div><p>{s.pmBank}<br />{s.pmPhone}<br />{s.pmId}<br />{s.pmHolder}</p><div className="amount">{bs(usdToBs(total, s.rate!))}</div></div>
+          <div><p>{s.pmBank}<br />{s.pmPhone}<br />{s.pmId}<br />{s.pmHolder}</p><div className="amount">{bs(totalBs!)}</div></div>
         </div>
         <Field label="Últimos 4 dígitos de la referencia"><input inputMode="numeric" maxLength={4} value={reference} onChange={e => setReference(e.target.value.replace(/\D/g, ''))} /></Field>
         <Field label="Teléfono desde el que pagaste (opcional)"><input inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} /></Field>
@@ -56,9 +56,10 @@ export default function Carta() {
   const [exit, setExit] = useState(false);
   const [pin, setPin] = useState('');
   const rate = db.settings.rate;
-  const price = (usdCents: number) => clientPrice(usdCents, rate);
   const list = filterProducts(db.products, cat, q);
-  const { total, invalid } = cartRows(db, cart);
+  const { total, totalBs, invalid } = cartRows(db, cart);
+  const totalLabel = totalBs !== null ? bs(totalBs) : usd(total);
+  const productLabel = (p: Product) => { const x = productPrice(p, rate); return x.bsCents !== null ? bs(x.bsCents) : usd(x.usdCents); };
 
   return (
     <div className="carta">
@@ -79,7 +80,7 @@ export default function Carta() {
                   <Pic src={p.image} name={p.name} emoji={emojiFor(p.category)} />
                   {out && <span className="sold">Agotado</span>}
                   <div><h3>{p.name}</h3><p>{p.description}</p>
-                    <footer><span><b>{price(p.priceUsdCents)}</b></span><span className="add"><Plus /></span></footer></div>
+                    <footer><span><b>{productLabel(p)}</b></span><span className="add"><Plus /></span></footer></div>
                 </button>
               );
             })}
@@ -87,17 +88,17 @@ export default function Carta() {
         </div>
         <aside className="card cart" id="carrito">
           <h2>Tu pedido</h2>
-          <CartList price={price} cart={cart} onChange={setCart} onEdit={(product, line) => setEditing({ product, line })} />
-          <div className="row total"><span>Total</span><b>{price(total)}</b></div>
+          <CartList client cart={cart} onChange={setCart} onEdit={(product, line) => setEditing({ product, line })} />
+          <div className="row total"><span>Total</span><b>{totalLabel}</b></div>
           <button className="btn primary big block" disabled={!cart.length || invalid} onClick={() => setPaying(true)}>Continuar al pago</button>
           {cart.length > 0 && <button className="btn ghost block" onClick={() => setCart([])}>Borrar todo</button>}
         </aside>
       </div>
 
-      {cart.length > 0 && <button className="cart-fab" onClick={() => document.getElementById('carrito')?.scrollIntoView({ behavior: 'smooth' })}>Ver mi pedido · {price(total)}</button>}
-      {editing && <ProductModal price={price} product={editing.product} initial={editing.line} onClose={() => setEditing(null)}
+      {cart.length > 0 && <button className="cart-fab" onClick={() => document.getElementById('carrito')?.scrollIntoView({ behavior: 'smooth' })}>Ver mi pedido · {totalLabel}</button>}
+      {editing && <ProductModal client product={editing.product} initial={editing.line} onClose={() => setEditing(null)}
         onSave={l => { setCart(cart.some(x => x.key === l.key) ? cart.map(x => x.key === l.key ? l : x) : [...cart, l]); setEditing(null); }} />}
-      {paying && <ClientPay cart={cart} total={total} onClose={() => setPaying(false)}
+      {paying && <ClientPay cart={cart} total={total} totalBs={totalBs} onClose={() => setPaying(false)}
         onDone={r => { setSent(r); setPaying(false); setCart([]); setCat(''); setQ(''); }} />}
       {sent !== null && <Modal title="¡Pedido enviado!" onClose={() => setSent(null)}>
         <div className="success"><p>Tu número es</p><p className="order-number">#{sent.n}</p><p>{sent.mobile ? 'Estamos verificando tu pago. Apenas se confirme, preparamos tu pedido 🔥' : 'Pasa a pagar en el puesto y te lo preparamos 🔥'}</p></div>

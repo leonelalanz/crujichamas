@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { DB, User } from './domain/types';
-import { seed } from './domain/seed';
+import { applyFlyerPrices, seed } from './domain/seed';
 import { DomainError } from './domain/util';
 import type { Ctx } from './domain/inventory';
 import { toast } from './ui';
@@ -12,7 +12,7 @@ const SESSION = 'crujichamas-user';
 function load(): DB {
   const raw = localStorage.getItem(KEY);
   if (raw) {
-    try { return JSON.parse(raw) as DB; }
+    try { return applyFlyerPrices(JSON.parse(raw) as DB); }
     catch { localStorage.setItem(`${KEY}-corrupto-${Date.now()}`, raw); }
   }
   const db = seed();
